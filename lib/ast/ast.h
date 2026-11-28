@@ -7,13 +7,15 @@
 #include <unordered_map>
 #include "ast/common/value.h"
 #include "common/errors.h"
+#include "common/environment.h"
 #include "common/limits.h"
 #include "sm/program/program.h"
 
 namespace NTomatoInterpretato {
 namespace NAst {
 
-using Environment = std::unordered_map<std::string, Value>;
+class FunctionDecl;
+using Environment = LexicalEnvironment<const FunctionDecl*>;
 
 class BaseExpr {
 public:
@@ -64,13 +66,8 @@ public:
 
     Value evaluate(Environment& env) const override {
 
-        if (env.contains(var_name)) {
-            return env[var_name];
-        } else {
-            throw interpret_error("Variable '" + var_name + "' is not defined", position);
-        }
-
-    };
+        return env.load(var_name, position);
+    }
 
     void compile(NSm::Program& program) const override {
         program.emit_load(var_name, position);
@@ -186,11 +183,10 @@ public:
     }
 
     Value evaluate(Environment& env) const override {
-        auto sexp = std::make_shared<SexpData>();
-        sexp->tag = tag_;
-        sexp->elements.reserve(elements_.size());
-        for (const auto& element : elements_) sexp->elements.push_back(element->evaluate(env));
-        return sexp;
+        std::vector<Value> values;
+        values.reserve(elements_.size());
+        for (const auto& element : elements_) values.push_back(element->evaluate(env));
+        return ValueOps::MakeSexp(tag_, std::move(values));
     }
 
     void compile(NSm::Program& program) const override {
@@ -258,7 +254,7 @@ public:
 
     void execute(Environment& env) const override {
         Value value = value_->evaluate(env);
-        env[name_] = value;
+        env.store(name_, std::move(value));
     }
 
     void compile(NSm::Program& program) const override {
@@ -297,9 +293,7 @@ public:
         container_->compile(program);
         index_->compile(program);
         if (!op_.empty()) {
-            container_->compile(program);
-            index_->compile(program);
-            program.emit_elem(value_->position);
+            program.emit_elem_keep(value_->position);
         }
         value_->compile(program);
         if (!op_.empty()) program.emit_binop(op_, value_->position);
@@ -322,7 +316,7 @@ public:
         } catch (const interpret_error& error) {
             throw interpret_error("read(" + name_ + "): " + error.what());
         }
-        env[name_] = std::move(value);
+        env.store(name_, std::move(value));
     }
 
     void compile(NSm::Program& program) const override {

@@ -51,7 +51,7 @@ Token Lexer::next() {
             if (value == std::char_traits<char>::eof() || take() != '\'') {
                 throw ast_error("Invalid character literal", start);
             }
-            return {Token::Kind::Number, std::to_string(value), start};
+            return {Token::Kind::Character, std::to_string(value), start};
         }
         std::string text(1, static_cast<char>(ch));
         if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
@@ -66,13 +66,14 @@ Token Lexer::next() {
             while (input_.peek() >= '0' && input_.peek() <= '9') text += static_cast<char>(take());
             return {Token::Kind::Number, text, start};
         }
-        if ((ch == '!' && (input_.peek() == '!' || input_.peek() == '=')) ||
+        if ((ch == '-' && input_.peek() == '>') ||
+            (ch == '!' && (input_.peek() == '!' || input_.peek() == '=')) ||
             (ch == '&' && input_.peek() == '&') ||
             ((ch == '=' || ch == '<' || ch == '>') && input_.peek() == '=')) {
             text += static_cast<char>(take());
             return {Token::Kind::Symbol, text, start};
         }
-        if (text.find_first_not_of("{}();=+-*/%<>[],.") == std::string::npos) {
+        if (text.find_first_not_of("{}();=+-*/%<>[],.:|_@#") == std::string::npos) {
             return {Token::Kind::Symbol, text, start};
         }
         throw ast_error("Unexpected character: " + text, start);
