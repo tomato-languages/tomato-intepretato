@@ -3,7 +3,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include "ast/common/value.h"
+#include "ast/common/pattern.h"
 #include "common/errors.h"
 
 namespace NTomatoInterpretato {
@@ -25,7 +25,17 @@ enum class EOpcode {
     String,
     Length,
     Elem,
-    Set
+    Set,
+    ElemKeep,
+    Enter,
+    Leave,
+    Declare,
+    Function,
+    Call,
+    CallStmt,
+    Return,
+    Match,
+    MatchFail
 };
 
 struct Instruction {
@@ -37,6 +47,8 @@ struct Instruction {
     std::string text;
 
     Pos position;
+    std::vector<std::string> parameters;
+    std::optional<Pattern> pattern;
 };
 
 std::string to_string(const Instruction& instruction);
@@ -110,6 +122,36 @@ public:
 
     void emit_set(Pos position = Pos()) {
         emit(Instruction{.opcode = EOpcode::Set, .position = position});
+    }
+
+    void emit_elem_keep(Pos position) {
+        emit(Instruction{.opcode = EOpcode::ElemKeep, .position = position});
+    }
+
+    void emit_enter() { emit(Instruction{.opcode = EOpcode::Enter}); }
+    void emit_leave() { emit(Instruction{.opcode = EOpcode::Leave}); }
+
+    void emit_declare(const std::string& name) {
+        emit(Instruction{.opcode = EOpcode::Declare, .name = name});
+    }
+
+    void emit_function(const std::string& name, const std::string& entry, const std::vector<std::string>& parameters) {
+        emit(Instruction{.opcode = EOpcode::Function, .name = name, .text = entry, .parameters = parameters});
+    }
+
+    void emit_call(const std::string& name, Integer count, bool result, Pos position) {
+        emit(Instruction{.opcode = result ? EOpcode::Call : EOpcode::CallStmt,
+            .value = count, .name = name, .position = position});
+    }
+
+    void emit_return() { emit(Instruction{.opcode = EOpcode::Return}); }
+
+    void emit_match(const Pattern& pattern) {
+        emit(Instruction{.opcode = EOpcode::Match, .pattern = pattern});
+    }
+
+    void emit_match_fail(Pos position) {
+        emit(Instruction{.opcode = EOpcode::MatchFail, .position = position});
     }
 
     std::string new_label() {

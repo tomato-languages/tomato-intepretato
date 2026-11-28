@@ -1,4 +1,5 @@
 add_library(tomato_core
+    ast/common/pattern.cpp
     ast/ast_builders/json_builder/ast_builder.cpp
     ast/ast_builders/script_builder/ast_builder.cpp
     ast/ast_builders/script_builder/lexer/lexer.cpp

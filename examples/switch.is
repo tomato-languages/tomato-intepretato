@@ -1,0 +1,13 @@
+{
+    fun score(value) {
+        switch(value) {
+            case Pair(#string, [first, second]) -> return first + second:
+          | case head : _ -> return head:
+          | case _ -> return 0:
+        }
+    };
+
+    write(score(Pair("points", [2, 3])));
+    write(score(7 : {8, 9}));
+    write(score(Unknown));
+}

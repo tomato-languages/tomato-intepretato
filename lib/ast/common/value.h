@@ -37,6 +37,8 @@ struct Value {
 struct SexpData {
     std::string tag;
     std::vector<Value> elements;
+
+    ~SexpData();
 };
 
 struct ArrayData {
@@ -45,29 +47,39 @@ struct ArrayData {
     ArrayData() = default;
     ArrayData(const ArrayData&) = delete;
     ArrayData& operator=(const ArrayData&) = delete;
+    ~ArrayData();
+};
 
-    ~ArrayData() {
-        std::vector<Value> pending = std::move(elements);
-        while (!pending.empty()) {
-            Value current = std::move(pending.back());
-            pending.pop_back();
-            auto* array = std::get_if<ArrayRef>(&current.data);
-            if (array != nullptr && array->use_count() == 1) {
-                auto& nested = (*array)->elements;
-                pending.insert(pending.end(), std::make_move_iterator(nested.begin()),
-                    std::make_move_iterator(nested.end()));
-                nested.clear();
-            }
+inline void DestroyElements(std::vector<Value>& elements) {
+    std::vector<Value> pending;
+    pending.swap(elements);
+    while (!pending.empty()) {
+        Value current = std::move(pending.back());
+        pending.pop_back();
+        std::vector<Value>* children = nullptr;
+        if (const auto* array = std::get_if<ArrayRef>(&current.data); array && array->use_count() == 1) {
+            children = &(*array)->elements;
+        }
+        if (const auto* sexp = std::get_if<SexpRef>(&current.data); sexp && sexp->use_count() == 1) {
+            children = &(*sexp)->elements;
+        }
+        if (children) {
+            pending.insert(pending.end(), std::make_move_iterator(children->begin()),
+                std::make_move_iterator(children->end()));
+            children->clear();
         }
     }
-};
+}
+
+inline SexpData::~SexpData() { DestroyElements(elements); }
+inline ArrayData::~ArrayData() { DestroyElements(elements); }
 
 namespace ValueOps {
 
 inline bool IsOperator(const std::string& op) {
     return op == "+" || op == "-" || op == "*" || op == "/" || op == "%" ||
         op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" ||
-        op == ">=" || op == "&&" || op == "!!";
+        op == ">=" || op == "&&" || op == "!!" || op == ":";
 }
 
 inline Integer AsInteger(const Value& value) {
@@ -82,7 +94,9 @@ inline bool IsTrue(const Value& value) {
 
 using ComparePath = std::vector<std::pair<const ArrayData*, const ArrayData*>>;
 
-inline int CompareValues(const Value& lhs, const Value& rhs, const std::string& op, ComparePath& path) {
+inline int CompareValues(const Value& lhs, const Value& rhs, const std::string& op, ComparePath& path,
+                         int depth = 0) {
+    if (depth > kMaxNestingDepth) throw interpret_error("Values are nested too deeply to compare");
     if (lhs.data.index() != rhs.data.index()) {
         throw interpret_error("Binary operator '" + op + "' is applied to values of different types");
     }
@@ -95,17 +109,31 @@ inline int CompareValues(const Value& lhs, const Value& rhs, const std::string& 
         return order < 0 ? -1 : (order > 0 ? 1 : 0);
     }
     if (const auto* left_sexp = std::get_if<SexpRef>(&lhs.data)) {
-        const auto& right_sexp = std::get<SexpRef>(rhs.data);
-        const int tag_order = (*left_sexp)->tag.compare(right_sexp->tag);
-        if (tag_order != 0) return tag_order < 0 ? -1 : 1;
-        if ((*left_sexp)->elements.size() != right_sexp->elements.size()) {
-            return (*left_sexp)->elements.size() < right_sexp->elements.size() ? -1 : 1;
+        const SexpData* left = left_sexp->get();
+        const SexpData* right = std::get<SexpRef>(rhs.data).get();
+        while (true) {
+            const int tag_order = left->tag.compare(right->tag);
+            if (tag_order != 0) return tag_order < 0 ? -1 : 1;
+            const auto size = left->elements.size();
+            if (size != right->elements.size()) return size < right->elements.size() ? -1 : 1;
+            if (left->tag == "cons" && size == 2) {
+                const int head = CompareValues(left->elements[0], right->elements[0], op, path, depth + 1);
+                if (head != 0) return head;
+                const Value& left_tail = left->elements[1];
+                const Value& right_tail = right->elements[1];
+                auto left_cell = std::get_if<SexpRef>(&left_tail.data);
+                auto right_cell = std::get_if<SexpRef>(&right_tail.data);
+                if (!left_cell || !right_cell) return CompareValues(left_tail, right_tail, op, path, depth + 1);
+                left = left_cell->get();
+                right = right_cell->get();
+                continue;
+            }
+            for (std::size_t i = 0; i < size; ++i) {
+                const int order = CompareValues(left->elements[i], right->elements[i], op, path, depth + 1);
+                if (order != 0) return order;
+            }
+            return 0;
         }
-        for (std::size_t i = 0; i < (*left_sexp)->elements.size(); ++i) {
-            const int order = CompareValues((*left_sexp)->elements[i], right_sexp->elements[i], op, path);
-            if (order != 0) return order;
-        }
-        return 0;
     }
     const ArrayData* left = std::get<ArrayRef>(lhs.data).get();
     const ArrayData* right = std::get<ArrayRef>(rhs.data).get();
@@ -122,7 +150,7 @@ inline int CompareValues(const Value& lhs, const Value& rhs, const std::string& 
     }
     path.emplace_back(left, right);
     for (std::size_t i = 0; i < left->elements.size(); ++i) {
-        const int order = CompareValues(left->elements[i], right->elements[i], op, path);
+        const int order = CompareValues(left->elements[i], right->elements[i], op, path, depth + 1);
         if (order != 0) {
             path.pop_back();
             return order;
@@ -148,7 +176,32 @@ inline Integer Arithmetic(const std::string& op, Integer lhs, Integer rhs) {
     throw interpret_error("Unknown binary operation: " + op);
 }
 
+inline SexpRef MakeSexp(std::string tag, std::vector<Value> elements) {
+    auto sexp = std::make_shared<SexpData>();
+    sexp->tag = std::move(tag);
+    sexp->elements = std::move(elements);
+    return sexp;
+}
+
+inline Value LegacyConstructor(const std::string& name, std::vector<Value> args, Pos position) {
+    if (name == "cons") return MakeSexp(name, std::move(args));
+    if (name == "nil" && args.empty()) return MakeSexp(name, {});
+    if (name == "nil") throw interpret_error("nil constructor does not take arguments", position);
+    throw interpret_error("Function '" + name + "' is not defined", position);
+}
+
+inline Value ListToCons(const Value& value) {
+    const auto* sexp = std::get_if<SexpRef>(&value.data);
+    if (!sexp || (*sexp)->tag != "list") return value;
+    auto list = MakeSexp("nil", {});
+    for (auto it = (*sexp)->elements.rbegin(); it != (*sexp)->elements.rend(); ++it) {
+        list = MakeSexp("cons", {*it, list});
+    }
+    return list;
+}
+
 inline Value Apply(const std::string& op, const Value& lhs, const Value& rhs) {
+    if (op == ":") return MakeSexp("cons", {lhs, ListToCons(rhs)});
     if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=") {
         ComparePath path;
         const int order = CompareValues(lhs, rhs, op, path);
