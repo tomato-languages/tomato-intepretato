@@ -159,6 +159,45 @@ bool StackMachine::run(const Program& program) {
                 break;
             }
 
+            case EOpcode::Field: {
+                const auto index = ValueOps::AsInteger(pop(instruction));
+                const auto value = pop(instruction);
+                const auto* sexp = std::get_if<SexpRef>(&value.data);
+                if (!sexp || index < 0 || static_cast<std::size_t>(index) >= (*sexp)->elements.size()) {
+                    throw interpret_error("Invalid S-expression field index", instruction.position);
+                }
+                stack_.push_back((*sexp)->elements[static_cast<std::size_t>(index)]);
+                break;
+            }
+
+            case EOpcode::Patt: {
+                const auto value = pop(instruction);
+                bool matches;
+                if (instruction.op == "#int") matches = std::holds_alternative<Integer>(value.data);
+                else if (instruction.op == "#string") matches = std::holds_alternative<StringRef>(value.data);
+                else if (instruction.op == "#array") matches = std::holds_alternative<ArrayRef>(value.data);
+                else if (instruction.op == "#sexp") matches = std::holds_alternative<SexpRef>(value.data);
+                else {
+                    const auto* sexp = std::get_if<SexpRef>(&value.data);
+                    matches = sexp && (*sexp)->tag == instruction.text &&
+                        (*sexp)->elements.size() == static_cast<std::size_t>(instruction.value);
+                }
+                stack_.push_back(Integer{matches});
+                break;
+            }
+
+            case EOpcode::Dup:
+                if (stack_.size() == stack_floor_) {
+                    throw interpret_error("DUP: stack is empty", instruction.position);
+                }
+                stack_.push_back(stack_.back());
+                break;
+
+            case EOpcode::Drop:
+                pop(instruction);
+                break;
+
+            case EOpcode::Scope:
             case EOpcode::Enter:
                 environment.enter(environment.current());
                 break;
