@@ -1,5 +1,6 @@
 #include "sm/program/program.h"
 #include <sstream>
+#include <nlohmann/json.hpp>
 
 namespace NTomatoInterpretato {
 namespace NSm {
@@ -63,6 +64,17 @@ std::string to_string(const Instruction& instruction) {
         case EOpcode::Length:      return "LENGTH";
         case EOpcode::Elem:        return "ELEM";
         case EOpcode::Set:         return "SET";
+        case EOpcode::ElemKeep:    return "ELEM_KEEP";
+        case EOpcode::Enter:       return "ENTER";
+        case EOpcode::Leave:       return "LEAVE";
+        case EOpcode::Declare:     return "DECLARE " + instruction.name;
+        case EOpcode::Function:    return "FUN " + instruction.name + " " + instruction.text + " " +
+                                          nlohmann::json(instruction.parameters).dump();
+        case EOpcode::Call:        return "CALL " + instruction.name + " " + std::to_string(instruction.value);
+        case EOpcode::CallStmt:    return "CALL_STMT " + instruction.name + " " + std::to_string(instruction.value);
+        case EOpcode::Return:      return "RETURN";
+        case EOpcode::Match:       return "MATCH " + instruction.pattern->json().dump();
+        case EOpcode::MatchFail:   return "MATCH_FAIL";
     }
 
     throw interpret_error("Unknown stack machine instruction", instruction.position);
@@ -123,6 +135,35 @@ Program Program::read(std::istream& input) {
             instruction.opcode = EOpcode::Elem;
         } else if (opcode == "SET") {
             instruction.opcode = EOpcode::Set;
+        } else if (opcode == "ELEM_KEEP") {
+            instruction.opcode = EOpcode::ElemKeep;
+        } else if (opcode == "ENTER") {
+            instruction.opcode = EOpcode::Enter;
+        } else if (opcode == "LEAVE") {
+            instruction.opcode = EOpcode::Leave;
+        } else if (opcode == "DECLARE") {
+            instruction.opcode = EOpcode::Declare;
+            valid = static_cast<bool>(source >> instruction.name);
+        } else if (opcode == "FUN") {
+            instruction.opcode = EOpcode::Function;
+            valid = static_cast<bool>(source >> instruction.name >> instruction.text);
+            if (valid) {
+                nlohmann::json parameters;
+                source >> parameters;
+                instruction.parameters = parameters.get<std::vector<std::string>>();
+            }
+        } else if (opcode == "CALL" || opcode == "CALL_STMT") {
+            instruction.opcode = opcode == "CALL" ? EOpcode::Call : EOpcode::CallStmt;
+            valid = source >> instruction.name >> instruction.value && instruction.value >= 0;
+        } else if (opcode == "RETURN") {
+            instruction.opcode = EOpcode::Return;
+        } else if (opcode == "MATCH") {
+            instruction.opcode = EOpcode::Match;
+            nlohmann::json pattern;
+            source >> pattern;
+            instruction.pattern = Pattern::from_json(pattern);
+        } else if (opcode == "MATCH_FAIL") {
+            instruction.opcode = EOpcode::MatchFail;
         } else if (opcode == "READ") {
             instruction.opcode = EOpcode::Read;
         } else if (opcode == "WRITE") {

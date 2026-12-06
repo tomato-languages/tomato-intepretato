@@ -1,6 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
-#include "ast/ast.h"
+#include "ast/control.h"
 
 namespace NTomatoInterpretato::NAst {
 
@@ -15,6 +15,8 @@ private:
     std::ostream& output_;
     void build_body(const nlohmann::json& json, AST& body, int depth) const;
     StmtNode build_stmt(const nlohmann::json& json, int depth) const;
+    AST build_scope(const nlohmann::json& json, int depth) const;
+    std::unique_ptr<CallExpr> build_call(const nlohmann::json& json, int depth) const;
     ExprNode build_expr(const nlohmann::json& json, int depth) const;
 };
 

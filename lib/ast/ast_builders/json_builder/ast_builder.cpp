@@ -47,6 +47,47 @@ void JsonAstBuilder::build_body(const Json& json, AST& body, int depth) const {
     }
 }
 
+AST JsonAstBuilder::build_scope(const Json& json, int depth) const {
+    check_depth(depth);
+    AST body;
+    if (json.contains("decls")) {
+        const auto& declarations = json.at("decls");
+        if (!declarations.is_array()) throw ast_error("Expected an array of declarations");
+        for (const auto& declaration : declarations) {
+            if (declaration.contains("var")) {
+                const auto& variable = declaration.at("var");
+                ExprNode init;
+                if (variable.contains("init") && !variable.at("init").is_null()) {
+                    init = build_expr(variable.at("init"), depth + 1);
+                }
+                body.push_back(std::make_unique<VarDecl>(variable.at("name").get<std::string>(), std::move(init)));
+            } else if (declaration.contains("fun")) {
+                const auto& function = declaration.at("fun");
+                auto parameters = function.at("params").get<std::vector<std::string>>();
+                auto sorted = parameters;
+                std::sort(sorted.begin(), sorted.end());
+                if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end()) {
+                    throw ast_error("Duplicate function parameter");
+                }
+                body.push_back(std::make_unique<FunctionDecl>(function.at("name").get<std::string>(),
+                    std::move(parameters), build_scope(function.at("body"), depth + 1)));
+            } else {
+                throw ast_error("Unknown declaration: " + describe(declaration));
+            }
+        }
+    }
+    build_body(json.at("body"), body, depth + 1);
+    return body;
+}
+
+std::unique_ptr<CallExpr> JsonAstBuilder::build_call(const Json& json, int depth) const {
+    const auto& args = json.at("args");
+    if (!args.is_array()) throw ast_error("Expected an array of arguments");
+    std::vector<ExprNode> arguments;
+    for (const auto& arg : args) arguments.push_back(build_expr(arg, depth + 1));
+    return std::make_unique<CallExpr>(json.at("name").get<std::string>(), std::move(arguments), Pos());
+}
+
 StmtNode JsonAstBuilder::build_stmt(const Json& json, int depth) const {
     if (json == "skip" || json.contains("skip")) return std::make_unique<SkipStmt>();
     if (json.contains("read")) {
@@ -62,8 +103,10 @@ StmtNode JsonAstBuilder::build_stmt(const Json& json, int depth) const {
     }
     if (json.contains("set")) {
         const auto& set = json.at("set");
+        const auto op = set.value("op", std::string{});
+        if (!op.empty() && !ValueOps::IsOperator(op)) throw ast_error("Unknown binary operator: " + op);
         return std::make_unique<SetElemStmt>(build_expr(set.at("dst"), depth + 1),
-            build_expr(set.at("idx"), depth + 1), build_expr(set.at("value"), depth + 1));
+            build_expr(set.at("idx"), depth + 1), build_expr(set.at("value"), depth + 1), op);
     }
     if (json.contains("if")) {
         const auto& branch = json.at("if");
@@ -74,6 +117,31 @@ StmtNode JsonAstBuilder::build_stmt(const Json& json, int depth) const {
         }
         return std::make_unique<IfStmt>(build_expr(branch.at("cond"), depth + 1),
             std::move(then_body), std::move(else_body));
+    }
+    if (json.contains("switch")) {
+        const auto& selection = json.at("switch");
+        const auto& branches = selection.at("branches");
+        if (!branches.is_array() || branches.empty()) throw ast_error("Expected switch branches");
+        std::vector<SwitchCase> cases;
+        for (const auto& branch : branches) {
+            AST body;
+            build_body(branch.at("body"), body, depth + 1);
+            if (body.empty()) throw ast_error("Switch case must contain a statement");
+            cases.push_back({Pattern::from_json(branch.at("pattern")), std::move(body)});
+        }
+        return std::make_unique<SwitchStmt>(build_expr(selection.at("expr"), depth + 1), std::move(cases));
+    }
+    if (json.contains("scope")) {
+        return std::make_unique<ScopeStmt>(build_scope(json.at("scope"), depth + 1));
+    }
+    if (json.contains("call")) {
+        return std::make_unique<CallStmt>(build_call(json.at("call"), depth + 1));
+    }
+    if (json.contains("return")) {
+        const auto& value = json.at("return");
+        ExprNode result;
+        if (!value.is_null()) result = build_expr(value, depth + 1);
+        return std::make_unique<ReturnStmt>(std::move(result));
     }
     if (json.contains("while")) {
         const auto& loop = json.at("while");
@@ -150,6 +218,7 @@ ExprNode JsonAstBuilder::build_expr(const Json& json, int depth) const {
     if (json.contains("var")) {
         return std::make_unique<VariableExpr>(json.at("var").get<std::string>(), Pos());
     }
+    if (json.contains("call")) return build_call(json.at("call"), depth + 1);
     if (json.contains("binop")) {
         std::string op = json.at("binop").get<std::string>();
         if (!ValueOps::IsOperator(op)) throw ast_error("Unknown binary operator: " + op);

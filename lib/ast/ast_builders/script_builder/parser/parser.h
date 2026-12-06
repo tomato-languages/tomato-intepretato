@@ -1,6 +1,7 @@
 #pragma once
 #include <string_view>
-#include "ast/ast.h"
+#include <deque>
+#include "ast/control.h"
 #include "ast/ast_builders/script_builder/lexer/lexer.h"
 
 namespace NTomatoInterpretato::NAst {
@@ -16,16 +17,27 @@ private:
     std::istream& input_;
     std::ostream& output_;
     Token token_;
+    std::deque<Token> lookahead_;
     int depth_ = 0;
 
+    void advance();
+    const Token& peek(std::size_t distance = 1);
+    bool return_separator();
     bool at(std::string_view text) const;
     bool accept(std::string_view text);
     void expect(std::string_view text);
     std::string identifier();
     AST body();
+    AST block(bool scoped);
+    void declarations(AST& body);
+    StmtNode switch_stmt();
+    Pattern pattern();
+    Pattern pattern_primary();
+    std::vector<Pattern> patterns(std::string_view end);
+    std::vector<ExprNode> arguments(std::string_view end);
     StmtNode statement();
     StmtNode branch();
-    ExprNode expression(int minimum = 1);
+    ExprNode expression(int minimum = 1, bool return_value = false);
     ExprNode postfix();
     ExprNode primary();
 };

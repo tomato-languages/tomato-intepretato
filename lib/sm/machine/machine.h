@@ -6,6 +6,7 @@
 #include <vector>
 #include "ast/common/value.h"
 #include "common/errors.h"
+#include "common/environment.h"
 #include "sm/program/program.h"
 
 namespace NTomatoInterpretato {
@@ -27,7 +28,7 @@ private:
     std::ostream& output_;
 
     std::vector<Value> stack_;
-    std::unordered_map<std::string, Value> variables_;
+    std::size_t stack_floor_ = 0;
 
     Value pop(const Instruction& instruction);
     std::unordered_map<std::string, std::size_t> collect_labels(const Program& program) const;

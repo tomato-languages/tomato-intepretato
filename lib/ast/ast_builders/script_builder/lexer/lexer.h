@@ -6,7 +6,7 @@
 namespace NTomatoInterpretato::NAst {
 
 struct Token {
-    enum class Kind { End, Identifier, Number, Symbol, String };
+    enum class Kind { End, Identifier, Number, Symbol, String, Character };
     Kind kind;
     std::string text;
     Pos position;
