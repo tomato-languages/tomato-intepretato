@@ -150,12 +150,16 @@ AST Parser::block(bool scoped) {
 void Parser::declarations(AST& ast) {
     while (true) {
         if (accept("var")) {
+            int bare_name_line = 0;
             do {
+                const int name_line = token_.position.line;
                 auto name = identifier();
                 ExprNode init;
                 if (accept("=")) init = expression();
+                bare_name_line = init ? 0 : name_line;
                 ast.push_back(std::make_unique<VarDecl>(std::move(name), std::move(init)));
             } while (accept(","));
+            if (!accept(";") && (bare_name_line == 0 || token_.position.line <= bare_name_line)) expect(";");
         } else if (accept("fun")) {
             auto name = identifier();
             expect("(");
@@ -171,10 +175,10 @@ void Parser::declarations(AST& ast) {
             }
             expect(")");
             ast.push_back(std::make_unique<FunctionDecl>(std::move(name), std::move(parameters), block(false)));
+            expect(";");
         } else {
             return;
         }
-        expect(";");
     }
 }
 
