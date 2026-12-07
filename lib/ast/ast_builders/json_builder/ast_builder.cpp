@@ -127,7 +127,9 @@ StmtNode JsonAstBuilder::build_stmt(const Json& json, int depth) const {
             AST body;
             build_body(branch.at("body"), body, depth + 1);
             if (body.empty()) throw ast_error("Switch case must contain a statement");
-            cases.push_back({Pattern::from_json(branch.at("pattern")), std::move(body)});
+            auto pattern = Pattern::from_json(branch.at("pattern"));
+            pattern.validate_bindings();
+            cases.push_back({std::move(pattern), std::move(body)});
         }
         return std::make_unique<SwitchStmt>(build_expr(selection.at("expr"), depth + 1), std::move(cases));
     }

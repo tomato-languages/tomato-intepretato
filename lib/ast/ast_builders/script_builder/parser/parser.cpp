@@ -72,10 +72,23 @@ bool Parser::return_separator() {
         return true;
     }
     if (!lower_name(next)) return false;
-    const Token& after_name = peek(2);
-    if (after_name.kind != Token::Kind::Symbol) return false;
-    if (after_name.text == "(" || after_name.text == "[" || after_name.text == "=") return true;
-    return ValueOps::IsOperator(after_name.text) && peek(3).text == "=";
+    std::size_t offset = 2;
+    if (peek(offset).kind == Token::Kind::Symbol && peek(offset).text == "(") return true;
+    while (peek(offset).kind == Token::Kind::Symbol && peek(offset).text == "[") {
+        std::size_t brackets = 0;
+        do {
+            const auto& token = peek(offset++);
+            if (token.kind == Token::Kind::End) return false;
+            if (token.kind != Token::Kind::Symbol) continue;
+            if (token.text == "[") ++brackets;
+            if (token.text == "]") --brackets;
+        } while (brackets != 0);
+    }
+    const auto& after_target = peek(offset);
+    if (after_target.kind != Token::Kind::Symbol) return false;
+    if (after_target.text == "=") return true;
+    return ValueOps::IsOperator(after_target.text) &&
+        peek(offset + 1).kind == Token::Kind::Symbol && peek(offset + 1).text == "=";
 }
 
 bool Parser::at(std::string_view text) const {
@@ -137,12 +150,16 @@ AST Parser::block(bool scoped) {
 void Parser::declarations(AST& ast) {
     while (true) {
         if (accept("var")) {
+            int bare_name_line = 0;
             do {
+                const int name_line = token_.position.line;
                 auto name = identifier();
                 ExprNode init;
                 if (accept("=")) init = expression();
+                bare_name_line = init ? 0 : name_line;
                 ast.push_back(std::make_unique<VarDecl>(std::move(name), std::move(init)));
             } while (accept(","));
+            if (!accept(";") && (bare_name_line == 0 || token_.position.line <= bare_name_line)) expect(";");
         } else if (accept("fun")) {
             auto name = identifier();
             expect("(");
@@ -158,10 +175,10 @@ void Parser::declarations(AST& ast) {
             }
             expect(")");
             ast.push_back(std::make_unique<FunctionDecl>(std::move(name), std::move(parameters), block(false)));
+            expect(";");
         } else {
             return;
         }
-        expect(";");
     }
 }
 
@@ -173,7 +190,9 @@ StmtNode Parser::switch_stmt() {
     std::vector<SwitchCase> cases;
     do {
         expect("case");
+        const Pos position = token_.position;
         auto arm = pattern();
+        arm.validate_bindings(position);
         expect("->");
         AST statements;
         do {
@@ -267,6 +286,7 @@ StmtNode Parser::statement() {
             value = expression(1, true);
         }
         accept(":");
+        accept(";");
         return std::make_unique<ReturnStmt>(std::move(value));
     }
     if (accept("while")) {
@@ -347,7 +367,15 @@ ExprNode Parser::expression(int minimum, bool return_value) {
     auto left = postfix();
     while (token_.kind == Token::Kind::Symbol && precedence(token_.text) >= minimum) {
         auto op = token_;
-        if (op.text == ":" && return_value && return_separator()) break;
+        if (op.text == ":" && return_value && return_separator()) {
+            const auto& next = peek();
+            if ((lower_name(next) && peek(2).kind == Token::Kind::Symbol && peek(2).text == "(") ||
+                (next.kind == Token::Kind::Symbol && next.text == "{")) {
+                throw ast_error("Ambiguous ':' after return. Parenthesize the list expression or use ';' before the next statement",
+                    op.position);
+            }
+            break;
+        }
         advance();
         auto right = expression(precedence(op.text) + (op.text == ":" ? 0 : 1), return_value);
         left = std::make_unique<BinaryOpExpr>(op.text, std::move(left), std::move(right), op.position);

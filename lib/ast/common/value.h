@@ -37,6 +37,7 @@ struct Value {
 struct SexpData {
     std::string tag;
     std::vector<Value> elements;
+    bool proper_list = false;
 
     ~SexpData();
 };
@@ -177,7 +178,21 @@ inline Integer Arithmetic(const std::string& op, Integer lhs, Integer rhs) {
 }
 
 inline SexpRef MakeSexp(std::string tag, std::vector<Value> elements) {
+    if (tag == "list") {
+        auto list = MakeSexp("nil", {});
+        for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+            list = MakeSexp("cons", {std::move(*it), std::move(list)});
+        }
+        return list;
+    }
     auto sexp = std::make_shared<SexpData>();
+    if (tag == "cons" && elements.size() == 1) elements.emplace_back(MakeSexp("nil", {}));
+    if (tag == "cons" && elements.size() == 2) {
+        const auto* tail = std::get_if<SexpRef>(&elements[1].data);
+        sexp->proper_list = tail && (*tail)->proper_list;
+    } else {
+        sexp->proper_list = tag == "nil" && elements.empty();
+    }
     sexp->tag = std::move(tag);
     sexp->elements = std::move(elements);
     return sexp;
@@ -190,18 +205,12 @@ inline Value LegacyConstructor(const std::string& name, std::vector<Value> args,
     throw interpret_error("Function '" + name + "' is not defined", position);
 }
 
-inline Value ListToCons(const Value& value) {
-    const auto* sexp = std::get_if<SexpRef>(&value.data);
-    if (!sexp || (*sexp)->tag != "list") return value;
-    auto list = MakeSexp("nil", {});
-    for (auto it = (*sexp)->elements.rbegin(); it != (*sexp)->elements.rend(); ++it) {
-        list = MakeSexp("cons", {*it, list});
-    }
-    return list;
-}
-
 inline Value Apply(const std::string& op, const Value& lhs, const Value& rhs) {
-    if (op == ":") return MakeSexp("cons", {lhs, ListToCons(rhs)});
+    if (op == ":") {
+        const auto* tail = std::get_if<SexpRef>(&rhs.data);
+        if (!tail || !(*tail)->proper_list) throw interpret_error("Right operand of ':' must be a list");
+        return MakeSexp("cons", {lhs, rhs});
+    }
     if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=") {
         ComparePath path;
         const int order = CompareValues(lhs, rhs, op, path);
