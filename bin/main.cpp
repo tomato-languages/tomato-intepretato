@@ -61,6 +61,8 @@ int main(int argc, char** argv) {
     parser.AddFlag('m', "machine", "compile AST and run SM");
     parser.AddFlag('x', "execute", "run a saved SM program");
     parser.AddFlag('a', "asm", "translate a saved SM program to x86-64 assembly");
+    parser.AddStringArgument('r', "asm-result", "return the final value of this variable from tomato_main (-a only)")
+        .Default("");
     parser.AddFlag('k', "check", "compare AST and SM execution");
     parser.AddHelp('h', "help", "TomatoInterpretato: JSON AST interpreter, compiler and stack machine");
 
@@ -89,6 +91,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     const bool script = parser.GetFlag('s');
+    const auto asm_result = parser.GetStringValue("asm-result");
+    if (!asm_result.empty() && mode != "-a") {
+        std::cerr << "--asm-result requires --asm\n";
+        return 2;
+    }
     if (script && (mode == "-x" || mode == "-a")) {
         std::cerr << "Script input cannot be used with a mode that reads SM instructions\n";
         return 2;
@@ -106,7 +113,7 @@ int main(int argc, char** argv) {
         if (mode == "-x" || mode == "-a") {
             auto program = NSm::Program::read(*source);
             if (mode == "-x") NSm::StackMachine(std::cin, std::cout).run(program);
-            else std::cout << NSm::GenerateX86_64(program);
+            else std::cout << NSm::GenerateX86_64(program, asm_result);
             return 0;
         }
 

@@ -6,6 +6,7 @@ add_library(tomato_core
     ast/ast_builders/script_builder/parser/parser.cpp
     interpreter/interpreter.cpp
     sm/compiler/compiler.cpp
+    sm/compiler/pattern.cpp
     sm/machine/machine.cpp
     sm/program/program.cpp
     sm/x86_64/codegen.cpp

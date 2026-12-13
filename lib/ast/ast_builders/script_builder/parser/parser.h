@@ -18,6 +18,8 @@ private:
     std::ostream& output_;
     Token token_;
     std::deque<Token> lookahead_;
+    // A nonzero cursor reads buffered tokens without consuming them.
+    std::size_t probe_ = 0;
     int depth_ = 0;
 
     void advance();

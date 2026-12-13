@@ -1,5 +1,6 @@
 #pragma once
 #include "ast/ast.h"
+#include "sm/compiler/pattern.h"
 
 namespace NTomatoInterpretato::NAst {
 
@@ -168,79 +169,6 @@ class SwitchStmt : public BaseStmt {
     ExprNode value_;
     std::vector<SwitchCase> cases_;
 
-    static void compile_pattern(NSm::Program& program, const Pattern& pattern, const std::string& failure) {
-        using Kind = Pattern::Kind;
-        if (pattern.kind == Kind::Any) {
-            program.emit_drop();
-            return;
-        }
-
-        const auto reject = program.new_label();
-        const auto done = program.new_label();
-        if (pattern.kind == Kind::Bind) {
-            if (!pattern.children.empty()) {
-                program.emit_dup();
-                compile_pattern(program, pattern.children.front(), reject);
-            }
-            program.emit_declare(pattern.text);
-        } else if (pattern.kind == Kind::List) {
-            for (const auto& head : pattern.children) {
-                program.emit_dup();
-                program.emit_pattern_tag("cons", 2);
-                program.emit_jump_if_zero(reject);
-                program.emit_dup();
-                program.emit_const(0);
-                program.emit_field();
-                compile_pattern(program, head, reject);
-                program.emit_const(1);
-                program.emit_field();
-            }
-            program.emit_dup();
-            program.emit_pattern_tag("nil", 0);
-            program.emit_jump_if_zero(reject);
-            program.emit_drop();
-        } else {
-            program.emit_dup();
-            switch (pattern.kind) {
-                case Kind::Char: program.emit_pattern_type("int"); break;
-                case Kind::String: program.emit_pattern_type("string"); break;
-                case Kind::Type: program.emit_pattern_type(pattern.text); break;
-                case Kind::Array: program.emit_pattern_type("array"); break;
-                case Kind::Sexp:
-                    program.emit_pattern_tag(pattern.text, static_cast<Integer>(pattern.children.size()));
-                    break;
-                case Kind::Cons: program.emit_pattern_tag("cons", 2); break;
-                default: throw ast_error("Unknown pattern kind");
-            }
-            program.emit_jump_if_zero(reject);
-
-            if (pattern.kind == Kind::Char || pattern.kind == Kind::String || pattern.kind == Kind::Array) {
-                program.emit_dup();
-                if (pattern.kind == Kind::Char) program.emit_const(pattern.character);
-                if (pattern.kind == Kind::String) program.emit_string(pattern.text);
-                if (pattern.kind == Kind::Array) {
-                    program.emit_length();
-                    program.emit_const(static_cast<Integer>(pattern.children.size()));
-                }
-                program.emit_binop("==");
-                program.emit_jump_if_zero(reject);
-            }
-            for (std::size_t i = 0; i < pattern.children.size(); ++i) {
-                program.emit_dup();
-                program.emit_const(static_cast<Integer>(i));
-                if (pattern.kind == Kind::Cons || pattern.text == "cons") program.emit_field();
-                else program.emit_elem();
-                compile_pattern(program, pattern.children[i], reject);
-            }
-            program.emit_drop();
-        }
-        program.emit_jump(done);
-        program.emit_label(reject);
-        program.emit_drop();
-        program.emit_jump(failure);
-        program.emit_label(done);
-    }
-
 public:
     SwitchStmt(ExprNode value, std::vector<SwitchCase> cases)
         : value_(std::move(value)), cases_(std::move(cases)) {}
@@ -265,7 +193,7 @@ public:
             auto next = program.new_label();
             program.emit_enter();
             program.emit_dup();
-            compile_pattern(program, branch.pattern, next);
+            NSm::CompilePattern(program, branch.pattern, next);
             program.emit_drop();
             for (const auto& stmt : branch.body) stmt->compile(program);
             program.emit_leave();
