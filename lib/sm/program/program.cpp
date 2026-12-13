@@ -1,4 +1,5 @@
 #include "sm/program/program.h"
+#include <cctype>
 #include <sstream>
 #include <nlohmann/json.hpp>
 
@@ -44,13 +45,25 @@ bool read_quoted(std::istream& source, std::string& text) {
     return false;
 }
 
+std::string format_name(const std::string& name) {
+    if (name.empty() || name.find_first_of(" \t\r\n\v\f\"\\") != std::string::npos) return quote(name);
+    return name;
+}
+
+bool read_name(std::istream& source, std::string& name) {
+    if ((source >> std::ws).peek() != '"') return static_cast<bool>(source >> name);
+    if (!read_quoted(source, name)) return false;
+    const auto next = source.peek();
+    return next == std::char_traits<char>::eof() || std::isspace(next);
+}
+
 }
 
 std::string to_string(const Instruction& instruction) {
     switch (instruction.opcode) {
         case EOpcode::Const:       return "CONST " + std::to_string(instruction.value);
-        case EOpcode::Ld:          return "LD " + instruction.name;
-        case EOpcode::St:          return "ST " + instruction.name;
+        case EOpcode::Ld:          return "LD " + format_name(instruction.name);
+        case EOpcode::St:          return "ST " + format_name(instruction.name);
         case EOpcode::Read:        return "READ";
         case EOpcode::Write:       return "WRITE";
         case EOpcode::Binop:       return "BINOP " + instruction.op;
@@ -76,11 +89,11 @@ std::string to_string(const Instruction& instruction) {
         case EOpcode::Scope:       return "SCOPE";
         case EOpcode::Enter:       return "ENTER";
         case EOpcode::Leave:       return "LEAVE";
-        case EOpcode::Declare:     return "DECLARE " + instruction.name;
-        case EOpcode::Function:    return "FUN " + instruction.name + " " + instruction.text + " " +
+        case EOpcode::Declare:     return "DECLARE " + format_name(instruction.name);
+        case EOpcode::Function:    return "FUN " + format_name(instruction.name) + " " + instruction.text + " " +
                                           nlohmann::json(instruction.parameters).dump();
-        case EOpcode::Call:        return "CALL " + instruction.name + " " + std::to_string(instruction.value);
-        case EOpcode::CallStmt:    return "CALL_STMT " + instruction.name + " " + std::to_string(instruction.value);
+        case EOpcode::Call:        return "CALL " + format_name(instruction.name) + " " + std::to_string(instruction.value);
+        case EOpcode::CallStmt:    return "CALL_STMT " + format_name(instruction.name) + " " + std::to_string(instruction.value);
         case EOpcode::Return:      return "RETURN";
         case EOpcode::Match:       return "MATCH " + instruction.pattern->json().dump();
         case EOpcode::MatchFail:   return "MATCH_FAIL";
@@ -113,10 +126,12 @@ Program Program::read(std::istream& input) {
         if (opcode == "CONST") {
             instruction.opcode = EOpcode::Const;
             valid = static_cast<bool>(source >> instruction.value);
-        } else if (opcode == "LD" || opcode == "ST" || opcode == "LABEL" || opcode == "JMP" ||
-                   opcode == "JZ" || opcode == "JNZ") {
+        } else if (opcode == "LD" || opcode == "ST" || opcode == "DECLARE") {
             if (opcode == "LD") instruction.opcode = EOpcode::Ld;
             if (opcode == "ST") instruction.opcode = EOpcode::St;
+            if (opcode == "DECLARE") instruction.opcode = EOpcode::Declare;
+            valid = read_name(source, instruction.name);
+        } else if (opcode == "LABEL" || opcode == "JMP" || opcode == "JZ" || opcode == "JNZ") {
             if (opcode == "LABEL") instruction.opcode = EOpcode::Label;
             if (opcode == "JMP") instruction.opcode = EOpcode::Jmp;
             if (opcode == "JZ") instruction.opcode = EOpcode::Jz;
@@ -167,12 +182,9 @@ Program Program::read(std::istream& input) {
             instruction.opcode = EOpcode::Enter;
         } else if (opcode == "LEAVE") {
             instruction.opcode = EOpcode::Leave;
-        } else if (opcode == "DECLARE") {
-            instruction.opcode = EOpcode::Declare;
-            valid = static_cast<bool>(source >> instruction.name);
         } else if (opcode == "FUN") {
             instruction.opcode = EOpcode::Function;
-            valid = static_cast<bool>(source >> instruction.name >> instruction.text);
+            valid = read_name(source, instruction.name) && (source >> instruction.text);
             if (valid) {
                 nlohmann::json parameters;
                 source >> parameters;
@@ -180,7 +192,7 @@ Program Program::read(std::istream& input) {
             }
         } else if (opcode == "CALL" || opcode == "CALL_STMT") {
             instruction.opcode = opcode == "CALL" ? EOpcode::Call : EOpcode::CallStmt;
-            valid = source >> instruction.name >> instruction.value && instruction.value >= 0;
+            valid = read_name(source, instruction.name) && (source >> instruction.value) && instruction.value >= 0;
         } else if (opcode == "RETURN") {
             instruction.opcode = EOpcode::Return;
         } else if (opcode == "MATCH") {

@@ -1,6 +1,7 @@
 #include "ast/ast_builders/script_builder/parser/parser.h"
 #include <charconv>
 #include <unordered_set>
+#include <utility>
 
 namespace NTomatoInterpretato::NAst {
 
@@ -29,6 +30,10 @@ bool lower_name(const Token& token) {
            token.text.front() <= 'z' && !keyword(token.text);
 }
 
+bool symbol(const Token& token, std::string_view text) {
+    return token.kind == Token::Kind::Symbol && token.text == text;
+}
+
 bool starts_expression(const Token& token) {
     return (token.kind == Token::Kind::Identifier && !keyword(token.text)) ||
         token.kind == Token::Kind::Number || token.kind == Token::Kind::Character ||
@@ -53,7 +58,10 @@ private:
 }
 
 void Parser::advance() {
-    if (lookahead_.empty()) {
+    if (probe_ != 0) {
+        token_ = peek();
+        ++probe_;
+    } else if (lookahead_.empty()) {
         token_ = lexer_.next();
     } else {
         token_ = std::move(lookahead_.front());
@@ -62,33 +70,30 @@ void Parser::advance() {
 }
 
 const Token& Parser::peek(std::size_t distance) {
+    distance += probe_;
     while (lookahead_.size() < distance) lookahead_.push_back(lexer_.next());
     return lookahead_[distance - 1];
 }
 
 bool Parser::return_separator() {
     const Token& next = peek();
-    if (!starts_expression(next) || (next.kind == Token::Kind::Symbol && next.text == "{")) {
-        return true;
+    if (!starts_expression(next)) return true;
+    if (symbol(next, "{") || (lower_name(next) && symbol(peek(2), "("))) {
+        throw ast_error("Ambiguous ':' after return. Parenthesize the list expression or use ';' before the next statement",
+            token_.position);
     }
     if (!lower_name(next)) return false;
-    std::size_t offset = 2;
-    if (peek(offset).kind == Token::Kind::Symbol && peek(offset).text == "(") return true;
-    while (peek(offset).kind == Token::Kind::Symbol && peek(offset).text == "[") {
-        std::size_t brackets = 0;
-        do {
-            const auto& token = peek(offset++);
-            if (token.kind == Token::Kind::End) return false;
-            if (token.kind != Token::Kind::Symbol) continue;
-            if (token.text == "[") ++brackets;
-            if (token.text == "]") --brackets;
-        } while (brackets != 0);
-    }
-    const auto& after_target = peek(offset);
-    if (after_target.kind != Token::Kind::Symbol) return false;
-    if (after_target.text == "=") return true;
-    return ValueOps::IsOperator(after_target.text) &&
-        peek(offset + 1).kind == Token::Kind::Symbol && peek(offset + 1).text == "=";
+
+    // Parse a potential assignment target with the same grammar as statement().
+    // Keep the tokens for the actual statement or the right operand of ':'.
+    auto colon = std::exchange(token_, next);
+    probe_ = 1;
+    postfix();
+    const bool assignment = at("=") ||
+        (token_.kind == Token::Kind::Symbol && ValueOps::IsOperator(token_.text) && symbol(peek(), "="));
+    probe_ = 0;
+    token_ = std::move(colon);
+    return assignment;
 }
 
 bool Parser::at(std::string_view text) const {
@@ -282,7 +287,7 @@ StmtNode Parser::statement() {
     if (accept("switch")) return switch_stmt();
     if (accept("return")) {
         ExprNode value;
-        if (starts_expression(token_) && !(lower_name(token_) && peek().text == "=")) {
+        if (starts_expression(token_) && !(lower_name(token_) && symbol(peek(), "="))) {
             value = expression(1, true);
         }
         accept(":");
@@ -367,15 +372,7 @@ ExprNode Parser::expression(int minimum, bool return_value) {
     auto left = postfix();
     while (token_.kind == Token::Kind::Symbol && precedence(token_.text) >= minimum) {
         auto op = token_;
-        if (op.text == ":" && return_value && return_separator()) {
-            const auto& next = peek();
-            if ((lower_name(next) && peek(2).kind == Token::Kind::Symbol && peek(2).text == "(") ||
-                (next.kind == Token::Kind::Symbol && next.text == "{")) {
-                throw ast_error("Ambiguous ':' after return. Parenthesize the list expression or use ';' before the next statement",
-                    op.position);
-            }
-            break;
-        }
+        if (op.text == ":" && return_value && return_separator()) break;
         advance();
         auto right = expression(precedence(op.text) + (op.text == ":" ? 0 : 1), return_value);
         left = std::make_unique<BinaryOpExpr>(op.text, std::move(left), std::move(right), op.position);

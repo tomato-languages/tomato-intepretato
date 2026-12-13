@@ -20,3 +20,13 @@ FetchContent_MakeAvailable(json)
 
 add_subdirectory(lib)
 add_subdirectory(bin)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Python3 3.8 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME regression
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression.py
+                    $<TARGET_FILE:${PROJECT_NAME}> ${CMAKE_CXX_COMPILER} -v)
+    endif()
+endif()
