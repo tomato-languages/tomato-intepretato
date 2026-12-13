@@ -27,6 +27,11 @@ enum class EOpcode {
     Elem,
     Set,
     ElemKeep,
+    Field,
+    Patt,
+    Dup,
+    Drop,
+    Scope,
     Enter,
     Leave,
     Declare,
@@ -128,6 +133,19 @@ public:
         emit(Instruction{.opcode = EOpcode::ElemKeep, .position = position});
     }
 
+    void emit_field() { emit(Instruction{.opcode = EOpcode::Field}); }
+    void emit_dup() { emit(Instruction{.opcode = EOpcode::Dup}); }
+    void emit_drop() { emit(Instruction{.opcode = EOpcode::Drop}); }
+
+    void emit_pattern_type(const std::string& type) {
+        emit(Instruction{.opcode = EOpcode::Patt, .op = "#" + type});
+    }
+
+    void emit_pattern_tag(const std::string& tag, Integer count) {
+        emit(Instruction{.opcode = EOpcode::Patt, .value = count, .op = "Tag", .text = tag});
+    }
+
+    void emit_scope() { emit(Instruction{.opcode = EOpcode::Scope}); }
     void emit_enter() { emit(Instruction{.opcode = EOpcode::Enter}); }
     void emit_leave() { emit(Instruction{.opcode = EOpcode::Leave}); }
 
@@ -145,10 +163,6 @@ public:
     }
 
     void emit_return() { emit(Instruction{.opcode = EOpcode::Return}); }
-
-    void emit_match(const Pattern& pattern) {
-        emit(Instruction{.opcode = EOpcode::Match, .pattern = pattern});
-    }
 
     void emit_match_fail(Pos position) {
         emit(Instruction{.opcode = EOpcode::MatchFail, .position = position});

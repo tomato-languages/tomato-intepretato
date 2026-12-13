@@ -8,6 +8,7 @@ add_library(tomato_core
     sm/compiler/compiler.cpp
     sm/machine/machine.cpp
     sm/program/program.cpp
+    sm/x86_64/codegen.cpp
 )
 
 target_include_directories(tomato_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

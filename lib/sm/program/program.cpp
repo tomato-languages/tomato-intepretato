@@ -59,12 +59,21 @@ std::string to_string(const Instruction& instruction) {
         case EOpcode::Jz:          return "JZ " + instruction.name;
         case EOpcode::Jnz:         return "JNZ " + instruction.name;
         case EOpcode::Array:       return "ARRAY " + std::to_string(instruction.value);
-        case EOpcode::Sexp:        return "SEXP " + quote(instruction.text) + ", " + std::to_string(instruction.value);
+        case EOpcode::Sexp:        return "SEXP " + quote(instruction.text) + " " + std::to_string(instruction.value);
         case EOpcode::String:      return "STRING " + quote(instruction.text);
         case EOpcode::Length:      return "LENGTH";
         case EOpcode::Elem:        return "ELEM";
         case EOpcode::Set:         return "SET";
         case EOpcode::ElemKeep:    return "ELEM_KEEP";
+        case EOpcode::Field:       return "FIELD";
+        case EOpcode::Patt:
+            if (instruction.op == "Tag") {
+                return "PATT Tag " + quote(instruction.text) + " " + std::to_string(instruction.value);
+            }
+            return "PATT " + instruction.op;
+        case EOpcode::Dup:         return "DUP";
+        case EOpcode::Drop:        return "DROP";
+        case EOpcode::Scope:       return "SCOPE";
         case EOpcode::Enter:       return "ENTER";
         case EOpcode::Leave:       return "LEAVE";
         case EOpcode::Declare:     return "DECLARE " + instruction.name;
@@ -123,8 +132,7 @@ Program Program::read(std::istream& input) {
         } else if (opcode == "SEXP") {
             instruction.opcode = EOpcode::Sexp;
             valid = read_quoted(source, instruction.text);
-            char comma = 0;
-            valid = valid && static_cast<bool>(source >> comma) && comma == ',';
+            if (valid && (source >> std::ws).peek() == ',') source.get();
             valid = valid && static_cast<bool>(source >> instruction.value) && instruction.value >= 0;
         } else if (opcode == "STRING") {
             instruction.opcode = EOpcode::String;
@@ -137,6 +145,24 @@ Program Program::read(std::istream& input) {
             instruction.opcode = EOpcode::Set;
         } else if (opcode == "ELEM_KEEP") {
             instruction.opcode = EOpcode::ElemKeep;
+        } else if (opcode == "FIELD") {
+            instruction.opcode = EOpcode::Field;
+        } else if (opcode == "PATT") {
+            instruction.opcode = EOpcode::Patt;
+            source >> instruction.op;
+            if (instruction.op == "Tag") {
+                valid = read_quoted(source, instruction.text) &&
+                    (source >> instruction.value) && instruction.value >= 0;
+            } else {
+                valid = instruction.op == "#int" || instruction.op == "#string" ||
+                    instruction.op == "#array" || instruction.op == "#sexp";
+            }
+        } else if (opcode == "DUP") {
+            instruction.opcode = EOpcode::Dup;
+        } else if (opcode == "DROP") {
+            instruction.opcode = EOpcode::Drop;
+        } else if (opcode == "SCOPE") {
+            instruction.opcode = EOpcode::Scope;
         } else if (opcode == "ENTER") {
             instruction.opcode = EOpcode::Enter;
         } else if (opcode == "LEAVE") {
@@ -162,6 +188,7 @@ Program Program::read(std::istream& input) {
             nlohmann::json pattern;
             source >> pattern;
             instruction.pattern = Pattern::from_json(pattern);
+            instruction.pattern->validate_bindings(instruction.position);
         } else if (opcode == "MATCH_FAIL") {
             instruction.opcode = EOpcode::MatchFail;
         } else if (opcode == "READ") {

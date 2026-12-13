@@ -1,5 +1,6 @@
 #include "ast/common/pattern.h"
 #include <nlohmann/json.hpp>
+#include <unordered_set>
 
 namespace NTomatoInterpretato {
 
@@ -7,6 +8,13 @@ namespace {
 
 using Kind = Pattern::Kind;
 using Json = nlohmann::json;
+
+void collect_bindings(const Pattern& pattern, std::unordered_set<std::string>& names, Pos position) {
+    if (pattern.kind == Kind::Bind && !names.insert(pattern.text).second) {
+        throw ast_error("Duplicate pattern binding: " + pattern.text, position);
+    }
+    for (const auto& child : pattern.children) collect_bindings(child, names, position);
+}
 
 bool match_value(const Pattern& pattern, const Value& value, Pattern::Bindings& bindings);
 
@@ -47,33 +55,22 @@ bool match_value(const Pattern& pattern, const Value& value, Pattern::Bindings& 
                    match_elements(pattern.children, (*sexp)->elements, bindings);
         }
         case Kind::List: {
-            const auto sexp = std::get_if<SexpRef>(&value.data);
-            if (sexp && (*sexp)->tag == "list") {
-                return match_elements(pattern.children, (*sexp)->elements, bindings);
-            }
             const Value* tail = &value;
             for (std::size_t i = 0; i < pattern.children.size(); ++i) {
                 auto cell = std::get_if<SexpRef>(&tail->data);
                 if (!cell || (*cell)->tag != "cons") return false;
                 const auto& elements = (*cell)->elements;
-                if (elements.empty() || elements.size() > 2 ||
+                if (elements.size() != 2 ||
                     !match_value(pattern.children[i], elements.front(), bindings)) return false;
-                if (elements.size() == 1) return i + 1 == pattern.children.size();
                 tail = &elements.back();
             }
             auto end = std::get_if<SexpRef>(&tail->data);
             return end && (*end)->tag == "nil" && (*end)->elements.empty();
         }
         case Kind::Cons: {
-            Value cons = ValueOps::ListToCons(value);
-            auto cell = std::get_if<SexpRef>(&cons.data);
+            auto cell = std::get_if<SexpRef>(&value.data);
             if (!cell || (*cell)->tag != "cons") return false;
-            const auto& elements = (*cell)->elements;
-            if (elements.size() == 1) {
-                return match_value(pattern.children[0], elements.front(), bindings) &&
-                       match_value(pattern.children[1], ValueOps::MakeSexp("nil", {}), bindings);
-            }
-            return match_elements(pattern.children, elements, bindings);
+            return match_elements(pattern.children, (*cell)->elements, bindings);
         }
         case Kind::Type:
             if (pattern.text == "int") return std::holds_alternative<Integer>(value.data);
@@ -91,6 +88,11 @@ std::vector<Pattern> read_children(const Json& items, int depth) {
     return result;
 }
 
+}
+
+void Pattern::validate_bindings(Pos position) const {
+    std::unordered_set<std::string> names;
+    collect_bindings(*this, names, position);
 }
 
 std::optional<Pattern::Bindings> Pattern::match(const Value& value) const {

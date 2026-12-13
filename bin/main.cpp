@@ -8,6 +8,7 @@
 #include "interpreter/interpreter.h"
 #include "sm/compiler/compiler.h"
 #include "sm/machine/machine.h"
+#include "sm/x86_64/codegen.h"
 #include "argparser.h"
 
 using namespace NTomatoInterpretato;
@@ -59,6 +60,7 @@ int main(int argc, char** argv) {
     parser.AddFlag('c', "compile", "compile AST to SM");
     parser.AddFlag('m', "machine", "compile AST and run SM");
     parser.AddFlag('x', "execute", "run a saved SM program");
+    parser.AddFlag('a', "asm", "translate a saved SM program to x86-64 assembly");
     parser.AddFlag('k', "check", "compare AST and SM execution");
     parser.AddHelp('h', "help", "TomatoInterpretato: JSON AST interpreter, compiler and stack machine");
 
@@ -73,7 +75,7 @@ int main(int argc, char** argv) {
     }
 
     std::string mode;
-    for (char flag : {'i', 'c', 'm', 'x', 'k'}) {
+    for (char flag : {'i', 'c', 'm', 'x', 'a', 'k'}) {
         if (parser.GetFlag(flag)) {
             if (!mode.empty()) {
                 std::cerr << "Choose one execution mode\n";
@@ -83,12 +85,12 @@ int main(int argc, char** argv) {
         }
     }
     if (mode.empty()) {
-        std::cerr << "Choose one execution mode: -i, -c, -m, -x or -k\n";
+        std::cerr << "Choose one execution mode: -i, -c, -m, -x, -a or -k\n";
         return 2;
     }
     const bool script = parser.GetFlag('s');
-    if (script && mode == "-x") {
-        std::cerr << "Script input cannot be used with SM execution mode\n";
+    if (script && (mode == "-x" || mode == "-a")) {
+        std::cerr << "Script input cannot be used with a mode that reads SM instructions\n";
         return 2;
     }
     const std::string path = parser.GetStringValue("path");
@@ -101,9 +103,10 @@ int main(int argc, char** argv) {
             if (!file) throw interpret_error("Cannot open file: " + path);
             source = &file;
         }
-        if (mode == "-x") {
+        if (mode == "-x" || mode == "-a") {
             auto program = NSm::Program::read(*source);
-            NSm::StackMachine(std::cin, std::cout).run(program);
+            if (mode == "-x") NSm::StackMachine(std::cin, std::cout).run(program);
+            else std::cout << NSm::GenerateX86_64(program);
             return 0;
         }
 

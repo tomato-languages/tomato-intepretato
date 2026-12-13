@@ -14,6 +14,7 @@ struct Pattern {
     std::vector<Pattern> children;
 
     using Bindings = std::unordered_map<std::string, Value>;
+    void validate_bindings(Pos position = {}) const;
     std::optional<Bindings> match(const Value& value) const;
     nlohmann::json json() const;
     static Pattern from_json(const nlohmann::json& json, int depth = 0);
